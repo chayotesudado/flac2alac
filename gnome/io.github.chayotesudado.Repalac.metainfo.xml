@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.chayotesudado.Repalac</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <name>Repalac</name>
+  <summary>Convert FLAC to Apple Lossless, bit for bit</summary>
+  <developer id="io.github.chayotesudado">
+    <name>chayotesudado</name>
+  </developer>
+  <description>
+    <p>Repalac converts a folder of FLAC files to ALAC (.m4a) for Apple devices, without losing anything.</p>
+    <ul>
+      <li>Searches the folder and all subfolders</li>
+      <li>Saves to your Music folder as Artist/Album using the tags, or next to the FLAC files, or into any folder you choose</li>
+      <li>Keeps tags and the front cover image</li>
+      <li>Checks every file: the decoded audio of the new file must match the FLAC exactly</li>
+      <li>Skips files that are already converted, so running it again only does what is missing</li>
+      <li>Never leaves half-written files behind if a run is interrupted</li>
+    </ul>
+  </description>
+  <launchable type="desktop-id">io.github.chayotesudado.Repalac.desktop</launchable>
+  <provides>
+    <binary>repalac</binary>
+  </provides>
+  <categories>
+    <category>AudioVideo</category>
+    <category>Audio</category>
+  </categories>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="1.0" date="2026-11-21"/>
+  </releases>
+</component>
