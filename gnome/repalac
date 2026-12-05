@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright © 2026 chayotesudado
 
 # Repalac: a small GNOME app that converts a folder of FLAC files to ALAC (.m4a), losslessly.
 #
 # Usage: repalac [source-folder]
 #
-# Same behaviour as the flac2alac TUI:
+# What it does:
 # - Searches the source folder and all subfolders for .flac files
 # - Saves to ~/Music/Artist/Album by default (from the tags), or next to the FLACs, or elsewhere
 # - Keeps tags and the first embedded cover image
@@ -742,13 +744,48 @@ class App(Adw.Application):
             win.close()  # asks first while converting
 
     def on_about(self, *_):
-        Adw.AboutDialog(
+        about = Adw.AboutDialog(
             application_name=APP_NAME,
             application_icon=APP_ID,
             version=VERSION,
             comments="Convert FLAC to Apple Lossless, bit for bit",
-            developer_name="Daniel Bullon",
-        ).present(self.get_active_window())
+            developer_name="chayotesudado",
+            developers=["chayotesudado https://github.com/chayotesudado"],
+            copyright="© 2026 chayotesudado",
+            license_type=Gtk.License.GPL_3_0,
+            website="https://github.com/chayotesudado/flac2alac",
+            issue_url="https://github.com/chayotesudado/flac2alac/issues",
+        )
+        about.add_acknowledgement_section(
+            "Built With",
+            [
+                "FFmpeg https://ffmpeg.org",
+                "GTK https://gtk.org",
+                "Libadwaita https://gnome.pages.gitlab.gnome.org/libadwaita/",
+                "PyGObject https://pygobject.gnome.org",
+                "Python https://www.python.org",
+            ],
+        )
+        about.add_legal_section(
+            "FFmpeg", "© the FFmpeg developers", Gtk.License.LGPL_2_1, None
+        )
+        about.add_legal_section(
+            "GTK", "© the GTK Team", Gtk.License.LGPL_2_1, None
+        )
+        about.add_legal_section(
+            "Libadwaita", "© the GNOME Project", Gtk.License.LGPL_2_1, None
+        )
+        about.add_legal_section(
+            "PyGObject", "© the PyGObject contributors", Gtk.License.LGPL_2_1, None
+        )
+        about.add_legal_section(
+            "Python",
+            "© Python Software Foundation",
+            Gtk.License.CUSTOM,
+            'Licensed under the <a href="https://docs.python.org/3/license.html">'
+            "Python Software Foundation License</a>.",
+        )
+        about.present(self.get_active_window())
 
 
 if __name__ == "__main__":

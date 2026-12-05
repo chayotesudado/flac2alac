@@ -2,6 +2,7 @@
 <component type="desktop-application">
   <id>io.github.chayotesudado.Repalac</id>
   <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
   <name>Repalac</name>
   <summary>Convert FLAC to Apple Lossless, bit for bit</summary>
   <developer id="io.github.chayotesudado">
@@ -18,6 +19,8 @@
       <li>Never leaves half-written files behind if a run is interrupted</li>
     </ul>
   </description>
+  <url type="homepage">https://github.com/chayotesudado/flac2alac</url>
+  <url type="bugtracker">https://github.com/chayotesudado/flac2alac/issues</url>
   <launchable type="desktop-id">io.github.chayotesudado.Repalac.desktop</launchable>
   <provides>
     <binary>repalac</binary>

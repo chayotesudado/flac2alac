@@ -28,6 +28,7 @@ install -Dm755 repalac "$BUILD/app/files/bin/repalac"
 install -Dm644 "$APP_ID.desktop" "$BUILD/app/files/share/applications/$APP_ID.desktop"
 install -Dm644 "icons/$APP_ID.svg" "$BUILD/app/files/share/icons/hicolor/scalable/apps/$APP_ID.svg"
 install -Dm644 "icons/$APP_ID-symbolic.svg" "$BUILD/app/files/share/icons/hicolor/symbolic/apps/$APP_ID-symbolic.svg"
+install -Dm644 ../LICENSE "$BUILD/app/files/share/licenses/$APP_ID/LICENSE"
 install -Dm644 "$APP_ID.metainfo.xml" "$BUILD/app/files/share/metainfo/$APP_ID.metainfo.xml"
 
 # The repo's appstream (what GNOME Software reads) is built from share/app-info. flatpak-builder
