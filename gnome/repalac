@@ -6,6 +6,7 @@
 #
 # Same behaviour as the flac2alac TUI:
 # - Searches the source folder and all subfolders for .flac files
+# - Saves to ~/Music/Artist/Album by default (from the tags), or next to the FLACs, or elsewhere
 # - Keeps tags and the first embedded cover image
 # - Checks every file: the decoded audio of the .m4a must hash identical to the .flac
 # - Skips files that already have an .m4a, so re-running only does what's missing
@@ -29,6 +30,7 @@ APP_NAME = "Repalac"
 VERSION = "1.0"
 
 OK, FFMPEG_ERROR, MISMATCH = range(3)
+LIBRARY, NEXT_TO, OTHER = range(3)  # where to save
 
 
 # ── Conversion (no UI code) ──────────────────────────────────────────────────
@@ -44,11 +46,107 @@ def find_flacs(src):
     return sorted(found, key=str.casefold)
 
 
-def plan(src, dest, flacs):
+def flac_tags(path):
+    """The Vorbis comments of a FLAC file as {KEY: first value}; {} if unreadable."""
+    try:
+        with open(path, "rb") as f:
+            if f.read(4) != b"fLaC":
+                return {}
+            while True:
+                header = f.read(4)
+                if len(header) < 4:
+                    return {}
+                last, kind = header[0] & 0x80, header[0] & 0x7F
+                size = int.from_bytes(header[1:], "big")
+                if kind == 4:  # VORBIS_COMMENT
+                    return parse_vorbis_comments(f.read(size))
+                if last:
+                    return {}
+                f.seek(size, os.SEEK_CUR)
+    except OSError:
+        return {}
+
+
+def parse_vorbis_comments(data):
+    tags = {}
+    try:
+        pos = 4 + int.from_bytes(data[0:4], "little")  # skip the vendor string
+        count = int.from_bytes(data[pos : pos + 4], "little")
+        pos += 4
+        for _ in range(count):
+            length = int.from_bytes(data[pos : pos + 4], "little")
+            entry = data[pos + 4 : pos + 4 + length].decode("utf-8", "replace")
+            pos += 4 + length
+            key, sep, value = entry.partition("=")
+            if sep and value.strip():
+                tags.setdefault(key.upper(), value.strip())
+    except IndexError:
+        pass
+    return tags
+
+
+def folder_name(text, fallback):
+    """A tag value made safe to use as one folder name."""
+    name = " ".join(text.replace("/", "_").replace("\0", "").split())
+    if name.startswith("."):
+        name = "_" + name[1:]
+    return name or fallback
+
+
+class ExistingFolders:
+    """Reuses a folder that already exists with different upper/lower case, e.g. an
+    existing "The Beatles" for the tag "the beatles", instead of making a second one."""
+
+    def __init__(self):
+        self._cache = {}
+
+    def match(self, parent, name):
+        if parent not in self._cache:
+            try:
+                self._cache[parent] = {
+                    e.name.casefold(): e.name for e in os.scandir(parent) if e.is_dir()
+                }
+            except OSError:
+                self._cache[parent] = {}
+        return self._cache[parent].get(name.casefold(), name)
+
+
+def library_outputs(src, flacs, tags, library):
+    """Outputs as library/Artist/Album/<path inside the album>.m4a, by each file's tags.
+
+    The path inside the album is relative to the deepest folder holding all of that album's
+    files, so disc subfolders (CD1, CD2) are kept, and an artist folder full of albums
+    is split into one folder per album."""
+    existing = ExistingFolders()
+    album_of = []
+    for rel, t in zip(flacs, tags):
+        artist = t.get("ALBUMARTIST") or t.get("ALBUM ARTIST") or t.get("ARTIST") or ""
+        artist = existing.match(library, folder_name(artist, "Unknown Artist"))
+        here = os.path.basename(os.path.dirname(os.path.join(src, rel))) or "Unknown Album"
+        album = folder_name(t.get("ALBUM", ""), folder_name(here, "Unknown Album"))
+        album = existing.match(os.path.join(library, artist), album)
+        album_of.append(os.path.join(library, artist, album))
+
+    common = {}
+    for rel, album_dir in zip(flacs, album_of):
+        d = os.path.dirname(rel)
+        common[album_dir] = os.path.commonpath([common[album_dir], d]) if album_dir in common else d
+
+    return [
+        os.path.join(album_dir, os.path.splitext(os.path.relpath(rel, common[album_dir] or "."))[0] + ".m4a")
+        for rel, album_dir in zip(flacs, album_of)
+    ]
+
+
+def mirror_outputs(dest, flacs):
+    """Outputs as dest/<same relative path>.m4a."""
+    return [os.path.join(dest, os.path.splitext(rel)[0] + ".m4a") for rel in flacs]
+
+
+def plan(src, flacs, outputs):
     """Split into (todo, skipped): todo is a list of (relative name, input, output)."""
     todo, skipped = [], 0
-    for rel in flacs:
-        out = os.path.join(dest, os.path.splitext(rel)[0] + ".m4a")
+    for rel, out in zip(flacs, outputs):
         if os.path.exists(out):
             skipped += 1
         else:
@@ -198,15 +296,16 @@ class Window(Adw.ApplicationWindow):
         super().__init__(
             application=app,
             title=APP_NAME,
-            default_width=480,
-            default_height=640,
+            default_width=560,
+            default_height=760,
             width_request=360,
             height_request=294,
         )
         self.src = None
         self.flacs = []
+        self.tags = []
         self.other_parent = None  # chosen "another folder", remembered while switching
-        self.use_other = False  # False: next to the FLAC files
+        self.mode = LIBRARY
         self.converter = None
         self.close_after_stop = False
 
@@ -248,10 +347,9 @@ class Window(Adw.ApplicationWindow):
     def welcome_page(self):
         if shutil.which("ffmpeg"):
             status = Adw.StatusPage(
-                icon_name="folder-music-symbolic",
+                icon_name=APP_ID,
                 title="Convert FLAC to ALAC",
-                description="Choose or drop a folder of FLAC files. Every converted file "
-                "is checked to be bit-identical to the original.",
+                description="Choose or drop a folder of FLAC files.",
             )
             button = pill("_Choose Folder…", "suggested-action")
             button.set_action_name("win.open")
@@ -277,13 +375,20 @@ class Window(Adw.ApplicationWindow):
 
         # Destination
         group = Adw.PreferencesGroup(title="Save To")
-        self.next_to_check = Gtk.CheckButton(active=not self.use_other)
-        row = Adw.ActionRow(title="Next to the FLAC files", activatable_widget=self.next_to_check)
+        self.library_check = Gtk.CheckButton(active=self.mode == LIBRARY)
+        self.library_row = text_row("Music")
+        self.library_row.set_activatable_widget(self.library_check)
+        self.library_row.add_prefix(self.library_check)
+        group.add(self.library_row)
+
+        self.next_to_check = Gtk.CheckButton(group=self.library_check, active=self.mode == NEXT_TO)
+        row = text_row("Source", tilde(self.src))
+        row.set_activatable_widget(self.next_to_check)
         row.add_prefix(self.next_to_check)
         group.add(row)
 
-        self.other_check = Gtk.CheckButton(group=self.next_to_check, active=self.use_other)
-        self.other_row = text_row("In another folder")
+        self.other_check = Gtk.CheckButton(group=self.library_check, active=self.mode == OTHER)
+        self.other_row = text_row("Somewhere Else")
         self.other_row.set_activatable(True)
         self.other_row.add_prefix(self.other_check)
         choose = Gtk.Button(
@@ -298,7 +403,9 @@ class Window(Adw.ApplicationWindow):
         group.add(self.other_row)
         prefs.add(group)
 
-        self.next_to_check.connect("toggled", self.on_destination_toggled)
+        self.library_check.connect("toggled", self.on_destination_toggled, LIBRARY)
+        self.next_to_check.connect("toggled", self.on_destination_toggled, NEXT_TO)
+        self.other_check.connect("toggled", self.on_destination_toggled, OTHER)
 
         # Summary
         self.summary = Adw.PreferencesGroup(title="Files")
@@ -410,8 +517,8 @@ class Window(Adw.ApplicationWindow):
     def choose_source(self):
         if self.converter or not shutil.which("ffmpeg"):
             return
-        music = GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_MUSIC)
-        initial = self.src or music or os.path.expanduser("~")
+        downloads = GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_DOWNLOAD)
+        initial = downloads or os.path.expanduser("~/Downloads")
         self.choose_folder("Choose the Folder With Your FLAC Files", initial,
                            lambda path: path and self.load(path))  # fmt: skip
 
@@ -430,7 +537,7 @@ class Window(Adw.ApplicationWindow):
             self.toasts.add_toast(toast(f"Not a folder: {tilde(path)}"))
             return
         self.src = path
-        self.other_parent, self.use_other = None, False
+        self.other_parent, self.mode = None, LIBRARY
 
         spinner = Adw.Spinner(width_request=32, height_request=32, halign=Gtk.Align.CENTER, valign=Gtk.Align.CENTER)
         loading = self.page("Searching", "loading", spinner)
@@ -438,27 +545,27 @@ class Window(Adw.ApplicationWindow):
 
         def scan():
             flacs = find_flacs(path)
-            GLib.idle_add(lambda: self.on_scanned(path, flacs) and False)
+            tags = [flac_tags(os.path.join(path, rel)) for rel in flacs]
+            GLib.idle_add(lambda: self.on_scanned(path, flacs, tags) and False)
 
         threading.Thread(target=scan, daemon=True).start()
 
-    def on_scanned(self, path, flacs):
+    def on_scanned(self, path, flacs, tags):
         if path != self.src or self.nav.get_visible_page().get_tag() != "loading":
             return  # user went back or picked another folder meanwhile
         if not flacs:
             self.nav.pop()
             self.toasts.add_toast(toast("No FLAC files in this folder"))
             return
-        self.flacs = flacs
+        self.flacs, self.tags = flacs, tags
         self.nav.replace([self.welcome, self.setup_page()])
 
-    def on_destination_toggled(self, check):
-        if check.get_active():
-            self.use_other = False
-        elif self.other_parent is None:
-            return self.choose_output()
-        else:
-            self.use_other = True
+    def on_destination_toggled(self, check, mode):
+        if not check.get_active() or mode == self.mode:
+            return
+        if mode == OTHER and self.other_parent is None:
+            return self.choose_output()  # syncs the checks back if dismissed
+        self.mode = mode
         self.refresh_plan()
 
     def on_other_activated(self):
@@ -470,29 +577,45 @@ class Window(Adw.ApplicationWindow):
     def choose_output(self):
         def on_chosen(path):
             if path:
-                self.other_parent, self.use_other = os.path.realpath(path), True
+                self.other_parent, self.mode = os.path.realpath(path), OTHER
             # Sync the checks with what's actually chosen (dismissing keeps the old choice)
-            self.other_check.set_active(self.use_other)
-            self.next_to_check.set_active(not self.use_other)
+            {LIBRARY: self.library_check, NEXT_TO: self.next_to_check, OTHER: self.other_check}[
+                self.mode
+            ].set_active(True)
             self.refresh_plan()
 
         initial = self.other_parent or os.path.dirname(self.src)
         self.choose_folder("Choose Where to Save", initial, on_chosen)
 
-    @property
-    def dest(self):
-        if not self.use_other:
-            return self.src
-        return os.path.join(self.other_parent, os.path.basename(self.src))
+    @staticmethod
+    def music_folder():
+        return GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_MUSIC) or os.path.expanduser("~/Music")
+
+    def outputs(self):
+        if self.mode == LIBRARY:
+            return library_outputs(self.src, self.flacs, self.tags, self.music_folder())
+        if self.mode == NEXT_TO:
+            return mirror_outputs(self.src, self.flacs)
+        return mirror_outputs(self.other_parent, self.flacs)
 
     def refresh_plan(self):
-        name = os.path.basename(self.src)
         if self.other_parent is None:
-            self.other_row.set_subtitle(f"Choose a folder; a “{name}” folder is created inside it")
+            self.other_row.set_subtitle("Choose a folder")
         else:
-            self.other_row.set_subtitle(tilde(os.path.join(self.other_parent, name)))
+            self.other_row.set_subtitle(tilde(self.other_parent))
 
-        self.todo, skipped = plan(self.src, self.dest, self.flacs)
+        music = self.music_folder()
+        library = library_outputs(self.src, self.flacs, self.tags, music)
+        albums = {os.path.join(*os.path.relpath(out, music).split(os.sep)[:2]) for out in library}
+        if len(albums) == 1:
+            self.library_row.set_subtitle(tilde(os.path.join(music, *albums)))
+        else:
+            self.library_row.set_subtitle(f"{tilde(music)}/Artist/Album, {len(albums)} albums")
+
+        outputs = library if self.mode == LIBRARY else self.outputs()
+        # The folder "Open Folder" shows: the one holding all output
+        self.dest = os.path.commonpath([os.path.dirname(out) for out in outputs])
+        self.todo, skipped = plan(self.src, self.flacs, outputs)
         n = len(self.todo)
         self.found_label.set_label(str(len(self.flacs)))
         self.skipped_label.set_label(str(skipped))
